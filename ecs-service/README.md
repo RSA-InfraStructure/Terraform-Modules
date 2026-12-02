@@ -62,6 +62,7 @@ Infra changes (cpu, memory, variables, secrets, networking) still go through Ter
 - The default container health check runs `curl` inside the image. If your image has no `curl`, set `container_health_check_command`.
 - Fargate allows only certain cpu and memory pairs (for example 256 CPU with 512, 1024 or 2048 MiB). AWS rejects an invalid pair at apply time.
 - With `enable_autoscaling = true`, Terraform and autoscaling both manage the task count. Set `desired_count` equal to `min_capacity`.
+- Changing `use_spot` changes the service capacity provider strategy. The AWS provider then requires `force_new_deployment = true` in that plan (it fails with "force_new_deployment should be true when capacity_provider_strategy is being updated" otherwise). Set it in the same PR as the `use_spot` change. The apply runs one ordinary rolling deployment of the revision the service already runs; with `image_managed_by_pipeline = true` the image is not reverted.
 - A DNS record for `host_headers` must point at the ALB (see the `alb` and `dns-certs` modules).
 
 ## Inputs (main ones)
@@ -75,6 +76,7 @@ Infra changes (cpu, memory, variables, secrets, networking) still go through Ter
 | `architecture` | `ARM64` or `X86_64` | `ARM64` |
 | `desired_count` | Tasks | `1` |
 | `use_spot` | Fargate Spot | `false` |
+| `force_new_deployment` | Force a new deployment on apply; required when the capacity provider strategy changes | `false` |
 | `health_check_path` | Health endpoint | `/health` |
 | `environment`, `secrets` | Variables, and secret ARNs | `{}` |
 | `task_role_policy_json` | What the app may do in AWS | `null` |
