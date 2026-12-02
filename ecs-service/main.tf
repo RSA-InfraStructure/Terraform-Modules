@@ -239,6 +239,9 @@ resource "aws_ecs_service" "managed" {
   task_definition = aws_ecs_task_definition.this.arn
   desired_count   = var.desired_count
 
+  # Required by the AWS provider when capacity_provider_strategy changes.
+  force_new_deployment = var.force_new_deployment
+
   capacity_provider_strategy {
     capacity_provider = var.use_spot ? "FARGATE_SPOT" : "FARGATE"
     weight            = 1
@@ -282,6 +285,9 @@ resource "aws_ecs_service" "pipeline" {
   cluster         = var.cluster_arn
   task_definition = aws_ecs_task_definition.this.arn
   desired_count   = var.desired_count
+
+  # Required by the AWS provider when capacity_provider_strategy changes.
+  force_new_deployment = var.force_new_deployment
 
   capacity_provider_strategy {
     capacity_provider = var.use_spot ? "FARGATE_SPOT" : "FARGATE"

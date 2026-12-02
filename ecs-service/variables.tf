@@ -87,6 +87,12 @@ variable "use_spot" {
   default     = false
 }
 
+variable "force_new_deployment" {
+  description = "Force a new ECS deployment on the next apply. The AWS provider requires this to be true in the apply that changes the capacity provider strategy (for example use_spot true to false); otherwise the plan fails. Leave false normally; set true for that change, and it can be removed again afterwards."
+  type        = bool
+  default     = false
+}
+
 variable "health_check_path" {
   description = "HTTP path that returns 200 only when the service and its dependencies are ready."
   type        = string
