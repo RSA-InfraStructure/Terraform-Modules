@@ -27,3 +27,13 @@ output "master_user_secret_arn" {
   description = "ARN of the Secrets Manager secret that holds the generated master password."
   value       = aws_db_instance.this.master_user_secret[0].secret_arn
 }
+
+output "replica_endpoint" {
+  description = "Hostname of the read replica, or null when create_read_replica is false."
+  value       = one(aws_db_instance.replica[*].address)
+}
+
+output "replica_identifier" {
+  description = "Identifier of the read replica (DBInstanceIdentifier for alarms), or null when there is none."
+  value       = one(aws_db_instance.replica[*].identifier)
+}
