@@ -279,7 +279,7 @@ resource "aws_ecs_service" "managed" {
 # and its first revision, then leaves task_definition alone so a later apply
 # never reverts a deployment. It still manages everything else on the service.
 resource "aws_ecs_service" "pipeline" {
-  count = var.image_managed_by_pipeline ? 1 : 0
+  count = var.image_managed_by_pipeline && !var.ignore_desired_count ? 1 : 0
 
   name            = var.name
   cluster         = var.cluster_arn
@@ -325,6 +325,58 @@ resource "aws_ecs_service" "pipeline" {
   }
 }
 
+# image_managed_by_pipeline = true and ignore_desired_count = true: same as
+# "pipeline", but Terraform also ignores desired_count so it never fights the
+# autoscaler (which owns the task count). ignore_changes cannot be conditional,
+# so this is a separate resource. It is opt-in: existing callers keep using
+# "pipeline" and their state addresses do not move.
+resource "aws_ecs_service" "pipeline_autoscaled" {
+  count = var.image_managed_by_pipeline && var.ignore_desired_count ? 1 : 0
+
+  name            = var.name
+  cluster         = var.cluster_arn
+  task_definition = aws_ecs_task_definition.this.arn
+  desired_count   = var.desired_count
+
+  # Required by the AWS provider when capacity_provider_strategy changes.
+  force_new_deployment = var.force_new_deployment
+
+  capacity_provider_strategy {
+    capacity_provider = var.use_spot ? "FARGATE_SPOT" : "FARGATE"
+    weight            = 1
+  }
+
+  network_configuration {
+    subnets          = var.subnet_ids
+    security_groups  = [aws_security_group.this.id]
+    assign_public_ip = var.assign_public_ip
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.this.arn
+    container_name   = var.name
+    container_port   = var.container_port
+  }
+
+  health_check_grace_period_seconds  = var.health_check_grace_period_seconds
+  deployment_minimum_healthy_percent = 100
+  deployment_maximum_percent         = 200
+  propagate_tags                     = "SERVICE"
+
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
+  tags = merge(var.tags, { Name = var.name })
+
+  depends_on = [aws_lb_listener_rule.this]
+
+  lifecycle {
+    ignore_changes = [task_definition, desired_count]
+  }
+}
+
 ################################################################################
 # Autoscaling (optional)
 ################################################################################
@@ -338,7 +390,7 @@ resource "aws_appautoscaling_target" "this" {
   min_capacity       = var.min_capacity
   max_capacity       = var.max_capacity
 
-  depends_on = [aws_ecs_service.managed, aws_ecs_service.pipeline]
+  depends_on = [aws_ecs_service.managed, aws_ecs_service.pipeline, aws_ecs_service.pipeline_autoscaled]
 }
 
 resource "aws_appautoscaling_policy" "cpu" {
@@ -351,10 +403,55 @@ resource "aws_appautoscaling_policy" "cpu" {
   resource_id        = aws_appautoscaling_target.this[0].resource_id
 
   target_tracking_scaling_policy_configuration {
-    target_value = var.cpu_target_percent
+    target_value       = var.cpu_target_percent
+    scale_out_cooldown = var.scale_out_cooldown
+    scale_in_cooldown  = var.scale_in_cooldown
 
     predefined_metric_specification {
       predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+  }
+}
+
+# Optional: ALB requests per target per minute.
+resource "aws_appautoscaling_policy" "requests" {
+  count = var.enable_autoscaling && var.request_count_target != null ? 1 : 0
+
+  name               = "${var.name}-requests"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.this[0].service_namespace
+  scalable_dimension = aws_appautoscaling_target.this[0].scalable_dimension
+  resource_id        = aws_appautoscaling_target.this[0].resource_id
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = var.request_count_target
+    scale_out_cooldown = var.scale_out_cooldown
+    scale_in_cooldown  = var.scale_in_cooldown
+
+    predefined_metric_specification {
+      predefined_metric_type = "ALBRequestCountPerTarget"
+      resource_label         = "${var.alb_arn_suffix}/${aws_lb_target_group.this.arn_suffix}"
+    }
+  }
+}
+
+# Optional: average memory utilisation.
+resource "aws_appautoscaling_policy" "memory" {
+  count = var.enable_autoscaling && var.memory_target_percent != null ? 1 : 0
+
+  name               = "${var.name}-memory"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.this[0].service_namespace
+  scalable_dimension = aws_appautoscaling_target.this[0].scalable_dimension
+  resource_id        = aws_appautoscaling_target.this[0].resource_id
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = var.memory_target_percent
+    scale_out_cooldown = var.scale_out_cooldown
+    scale_in_cooldown  = var.scale_in_cooldown
+
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageMemoryUtilization"
     }
   }
 }
