@@ -323,3 +323,111 @@ resource "aws_cloudwatch_metric_alarm" "rds_connections" {
 
   tags = var.tags
 }
+
+resource "aws_cloudwatch_metric_alarm" "rds_freeable_memory" {
+  for_each = var.rds_freeable_memory_mib_threshold == null ? toset([]) : toset(var.rds_instance_ids)
+
+  alarm_name          = "${var.name}-${each.value}-freeable-memory"
+  alarm_description   = "${each.value} is running low on memory"
+  namespace           = "AWS/RDS"
+  metric_name         = "FreeableMemory"
+  statistic           = "Minimum"
+  period              = 300
+  evaluation_periods  = 3
+  threshold           = var.rds_freeable_memory_mib_threshold * 1048576
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.this.arn]
+
+  dimensions = {
+    DBInstanceIdentifier = each.value
+  }
+
+  tags = var.tags
+}
+
+################################################################################
+# RDS read replicas (off unless rds_replica_instance_ids is set)
+################################################################################
+
+resource "aws_cloudwatch_metric_alarm" "rds_replica_lag" {
+  for_each = toset(var.rds_replica_instance_ids)
+
+  alarm_name          = "${var.name}-${each.value}-replica-lag"
+  alarm_description   = "${each.value} is lagging behind its primary"
+  namespace           = "AWS/RDS"
+  metric_name         = "ReplicaLag"
+  statistic           = "Maximum"
+  period              = var.rds_replica_lag_period_seconds
+  evaluation_periods  = var.rds_replica_lag_evaluation_periods
+  threshold           = var.rds_replica_lag_seconds_threshold
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  # No data means replication stopped or the replica is gone, so it is treated as a breach.
+  treat_missing_data = "breaching"
+  alarm_actions      = [aws_sns_topic.this.arn]
+
+  dimensions = {
+    DBInstanceIdentifier = each.value
+  }
+
+  tags = var.tags
+}
+
+resource "aws_cloudwatch_metric_alarm" "rds_replica_cpu" {
+  for_each = toset(var.rds_replica_instance_ids)
+
+  alarm_name          = "${var.name}-${each.value}-replica-cpu"
+  alarm_description   = "${each.value} CPU is high"
+  namespace           = "AWS/RDS"
+  metric_name         = "CPUUtilization"
+  statistic           = "Average"
+  period              = 300
+  evaluation_periods  = 2
+  threshold           = var.rds_replica_cpu_threshold
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.this.arn]
+
+  dimensions = {
+    DBInstanceIdentifier = each.value
+  }
+
+  tags = var.tags
+}
+
+################################################################################
+# ECS services at their autoscaling maximum (off unless ecs_max_capacity_services is set)
+################################################################################
+
+resource "aws_cloudwatch_metric_alarm" "ecs_at_max_capacity" {
+  for_each = var.ecs_max_capacity_services
+
+  alarm_name          = "${var.name}-${each.key}-at-max-capacity"
+  alarm_description   = "${each.key} has been at its autoscaling maximum (${each.value.max_capacity} tasks) for ${each.value.period_minutes} minutes. Raising the maximum is a cost decision."
+  namespace           = each.value.source == "container_insights" ? "ECS/ContainerInsights" : "AWS/ApplicationELB"
+  metric_name         = each.value.source == "container_insights" ? "RunningTaskCount" : "HealthyHostCount"
+  statistic           = "Minimum"
+  period              = 60
+  evaluation_periods  = each.value.period_minutes
+  threshold           = each.value.max_capacity
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.this.arn]
+
+  dimensions = each.value.source == "container_insights" ? {
+    ClusterName = each.value.cluster_name
+    ServiceName = each.value.service_name
+    } : {
+    LoadBalancer = var.alb_arn_suffix
+    TargetGroup  = each.value.target_group_arn_suffix
+  }
+
+  tags = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = each.value.source == "container_insights" || var.alb_arn_suffix != null
+      error_message = "The healthy_hosts source needs alb_arn_suffix to be set."
+    }
+  }
+}
