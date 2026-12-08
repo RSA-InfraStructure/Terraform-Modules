@@ -193,6 +193,72 @@ variable "cpu_target_percent" {
   default     = 70
 }
 
+variable "request_count_target" {
+  description = "Target ALB requests per target per minute for autoscaling (ALBRequestCountPerTarget). null = policy off. Needs enable_autoscaling and alb_arn_suffix."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.request_count_target == null || try(var.request_count_target > 0, false)
+    error_message = "request_count_target must be null or greater than 0."
+  }
+}
+
+variable "alb_arn_suffix" {
+  description = "ARN suffix of the ALB (alb_arn_suffix output of the alb module). Required when request_count_target is set; used for the policy resource label."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.request_count_target == null || var.alb_arn_suffix != null
+    error_message = "alb_arn_suffix is required when request_count_target is set."
+  }
+}
+
+variable "memory_target_percent" {
+  description = "Target average memory utilisation (percent) for autoscaling. null = policy off."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.memory_target_percent == null || try(var.memory_target_percent > 0 && var.memory_target_percent <= 100, false)
+    error_message = "memory_target_percent must be null or between 1 and 100."
+  }
+}
+
+variable "scale_out_cooldown" {
+  description = "Seconds to wait after a scale-out before another. null = not set (AWS default), which is the behaviour of earlier versions. Applies to all target-tracking policies."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.scale_out_cooldown == null || try(var.scale_out_cooldown >= 0, false)
+    error_message = "scale_out_cooldown must be null or 0 or more."
+  }
+}
+
+variable "scale_in_cooldown" {
+  description = "Seconds to wait after a scale-in before another. null = not set (AWS default), which is the behaviour of earlier versions. Applies to all target-tracking policies."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.scale_in_cooldown == null || try(var.scale_in_cooldown >= 0, false)
+    error_message = "scale_in_cooldown must be null or 0 or more."
+  }
+}
+
+variable "ignore_desired_count" {
+  description = "When true (needs image_managed_by_pipeline and enable_autoscaling), Terraform ignores desired_count so it never resets the count the autoscaler chose. The service then lives in aws_ecs_service.pipeline_autoscaled. Set it when the service is created: changing it later moves the service between resources (destroy and recreate)."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.ignore_desired_count || (var.image_managed_by_pipeline && var.enable_autoscaling)
+    error_message = "ignore_desired_count requires image_managed_by_pipeline = true and enable_autoscaling = true."
+  }
+}
+
 variable "log_retention_days" {
   description = "CloudWatch log retention. 7-14 days by default to keep cost down."
   type        = number

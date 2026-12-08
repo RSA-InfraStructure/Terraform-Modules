@@ -57,11 +57,47 @@ The deploy role needs only `ecs:DescribeTaskDefinition`, `ecs:RegisterTaskDefini
 
 Infra changes (cpu, memory, variables, secrets, networking) still go through Terraform. An apply registers a new revision with the bootstrap image; the next deploy replaces that image with the new SHA, so nothing is lost.
 
+## Autoscaling
+
+Set `enable_autoscaling = true` with `min_capacity` and `max_capacity` (`max_capacity` is the cost ceiling). Target-tracking policies, all optional except CPU:
+
+| Policy | Turned on by | Notes |
+|---|---|---|
+| CPU (`<name>-cpu`) | `enable_autoscaling` | Target `cpu_target_percent`, default 70 |
+| ALB requests per target (`<name>-requests`) | `request_count_target` (requests per target per minute) | Also set `alb_arn_suffix` (`alb_arn_suffix` output of the `alb` module); the module builds the `ALBRequestCountPerTarget` resource label from it and the target group |
+| Memory (`<name>-memory`) | `memory_target_percent` | |
+
+`scale_out_cooldown` and `scale_in_cooldown` (seconds) apply to every policy. The default `null` does not set them, so AWS applies its own default, exactly as in earlier versions. With several policies, the service scales out when any one needs it and scales in only when all agree.
+
+### Terraform and the autoscaler (`desired_count`)
+
+By default Terraform keeps `desired_count` in the plan, so an apply can reset a scaled-out service. Set `ignore_desired_count = true` (needs `image_managed_by_pipeline = true` and `enable_autoscaling = true`) and Terraform ignores `desired_count` as well as `task_definition`. `ignore_changes` cannot be conditional, so this variant is a separate resource, `aws_ecs_service.pipeline_autoscaled`. Existing callers keep `aws_ecs_service.managed` or `aws_ecs_service.pipeline`; their addresses do not move.
+
+Set `ignore_desired_count` when the service is created. Changing it on an existing service moves it to another resource address (destroy and recreate, or a manual state move), so do not flip it on a live service. `desired_count` is then only the initial count; use `min_capacity` and `max_capacity` to change scale limits (an apply changes only the scalable target, not the running count).
+
+```hcl
+module "backend" {
+  source = "git::https://github.com/RSA-InfraStructure/Terraform-Modules.git//ecs-service?ref=ecs-service-v1.3.0"
+  # ... required inputs ...
+  image_managed_by_pipeline = true
+  enable_autoscaling        = true
+  ignore_desired_count      = true
+  desired_count             = 2
+  min_capacity              = 2
+  max_capacity              = 4
+  cpu_target_percent        = 60
+  request_count_target      = 3000
+  alb_arn_suffix            = module.alb.alb_arn_suffix
+  scale_out_cooldown        = 60
+  scale_in_cooldown         = 300
+}
+```
+
 ## Notes
 
 - The default container health check runs `curl` inside the image. If your image has no `curl`, set `container_health_check_command`.
 - Fargate allows only certain cpu and memory pairs (for example 256 CPU with 512, 1024 or 2048 MiB). AWS rejects an invalid pair at apply time.
-- With `enable_autoscaling = true`, Terraform and autoscaling both manage the task count. Set `desired_count` equal to `min_capacity`.
+- With `enable_autoscaling = true` and the default `ignore_desired_count = false`, Terraform and autoscaling both manage the task count: set `desired_count` equal to `min_capacity`, and expect an apply to reset a scaled-out service to that count. To avoid this, use `ignore_desired_count` (see Autoscaling).
 - Changing `use_spot` changes the service capacity provider strategy. The AWS provider then requires `force_new_deployment = true` in that plan (it fails with "force_new_deployment should be true when capacity_provider_strategy is being updated" otherwise). Set it in the same PR as the `use_spot` change. The apply runs one ordinary rolling deployment of the revision the service already runs; with `image_managed_by_pipeline = true` the image is not reverted.
 - A DNS record for `host_headers` must point at the ALB (see the `alb` and `dns-certs` modules).
 
@@ -81,6 +117,10 @@ Infra changes (cpu, memory, variables, secrets, networking) still go through Ter
 | `environment`, `secrets` | Variables, and secret ARNs | `{}` |
 | `task_role_policy_json` | What the app may do in AWS | `null` |
 | `enable_autoscaling`, `min_capacity`, `max_capacity`, `cpu_target_percent` | Scaling | off, 1, 2, 70 |
+| `request_count_target`, `alb_arn_suffix` | ALB requests per target scaling (`alb_arn_suffix` required with it) | `null` (off), `null` |
+| `memory_target_percent` | Memory target scaling | `null` (off) |
+| `scale_out_cooldown`, `scale_in_cooldown` | Cooldown seconds for all policies; `null` keeps the AWS default | `null`, `null` |
+| `ignore_desired_count` | Terraform ignores `desired_count` (needs `image_managed_by_pipeline` and `enable_autoscaling`); uses `aws_ecs_service.pipeline_autoscaled` | `false` |
 | `log_retention_days` | Log retention | `14` |
 
 ## Outputs
