@@ -1,0 +1,52 @@
+#cloud-config
+# Port-forwarding-only SSH account for an Ubuntu instance reached through SSM.
+# No password, no shell, no privilege escalation, no extra groups. Rendered by the ssm-bastion module.
+
+# No "default" entry: the image's default user is not created.
+users:
+  - name: ${ssh_user}
+    shell: /usr/sbin/nologin
+    lock_passwd: true
+    ssh_authorized_keys:
+%{ for key in ssh_authorized_keys ~}
+      - ${jsonencode(key)}
+%{ endfor ~}
+
+write_files:
+  # 00- prefix: sshd uses the first value of a directive, so this file wins.
+  - path: /etc/ssh/sshd_config.d/00-tunnel.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PubkeyAuthentication yes
+      AuthenticationMethods publickey
+      PermitRootLogin no
+      AllowUsers ${ssh_user}
+      AllowTcpForwarding yes
+      GatewayPorts no
+      PermitTunnel no
+      X11Forwarding no
+      AllowAgentForwarding no
+      PermitTTY no
+      ForceCommand /usr/sbin/nologin
+      PermitUserEnvironment no
+      MaxAuthTries 3
+      LogLevel VERBOSE
+      ClientAliveInterval 60
+      ClientAliveCountMax 3
+      ListenAddress 127.0.0.1
+      ListenAddress ::1
+  # Ubuntu 24.04 starts sshd through ssh.socket, which ignores ListenAddress.
+  - path: /etc/systemd/system/ssh.socket.d/10-localhost.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Socket]
+      ListenStream=
+      ListenStream=127.0.0.1:22
+      ListenStream=[::1]:22
+
+runcmd:
+  - [ sh, -c, "sshd -t && systemctl daemon-reload && (systemctl restart ssh.socket 2>/dev/null || true) && systemctl restart ssh" ]

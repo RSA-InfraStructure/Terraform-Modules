@@ -12,3 +12,18 @@ output "role_arn" {
   description = "ARN of the instance role."
   value       = aws_iam_role.this.arn
 }
+
+output "instance_arn" {
+  description = "ARN of the instance. Use it to scope ssm:StartSession permissions."
+  value       = aws_instance.this.arn
+}
+
+output "ami_id" {
+  description = "AMI the instance was created from."
+  value       = aws_instance.this.ami
+}
+
+output "private_ip" {
+  description = "Private IPv4 address of the instance."
+  value       = aws_instance.this.private_ip
+}
