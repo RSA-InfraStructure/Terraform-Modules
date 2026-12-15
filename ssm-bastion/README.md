@@ -95,6 +95,17 @@ Trade-offs to know about:
 - Plain-HTTP destinations are not encrypted between the NAT and the destination; the SSH tunnel only protects the laptop-to-instance hop.
 - Not verified by this module on a real instance until first use: the AMI name pattern, SSM agent packaging, `ssh.socket` handling, and `ForceCommand` together with `-N -D`. Test on the first instance.
 
+### After apply, verify (SSH egress tunnel)
+
+On the new instance (normal SSM shell, as the DevOps owner):
+
+1. `cloud-init status --long` shows `status: done` (no `error`, no `scripts_user` failure).
+2. `ss -tlnp | grep :22` shows sshd (or systemd) listening on `127.0.0.1:22` (and `[::1]:22`) and nothing on `0.0.0.0`.
+3. From the laptop, `ssh -N -D 127.0.0.1:1080 egress` stays connected without hanging at the banner.
+4. `curl --socks5-hostname 127.0.0.1:1080 https://api.ipify.org` prints the NAT public address.
+
+Note (v1.2.1): the first-boot script creates `/run/sshd` before checking the sshd config and restarts `ssh.socket`. v1.2.0 skipped both on Ubuntu 24.04, so nothing listened on port 22; use v1.2.1 or later for the tunnel mode. The `ssh.socket` drop-in is kept on purpose: it is believed to duplicate what Ubuntu's generator derives from `ListenAddress`, but that was not proven.
+
 ## How a developer connects
 
 ```

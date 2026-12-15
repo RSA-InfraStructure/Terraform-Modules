@@ -49,4 +49,10 @@ write_files:
       ListenStream=[::1]:22
 
 runcmd:
-  - [ sh, -c, "sshd -t && systemctl daemon-reload && (systemctl restart ssh.socket 2>/dev/null || true) && systemctl restart ssh" ]
+  # One shell with "set -eu": a failing config check fails the step loudly.
+  # 1. /run/sshd is normally created by ssh.service just before sshd starts. With socket
+  #    activation sshd has not run yet, so the config check would fail without it.
+  # 2. Check the config, then reload systemd so it sees the socket drop-ins.
+  # 3. Restart ssh.socket: the earlier edit left it "not functional until restarted".
+  # 4. try-restart ssh.service: only restarts sshd if it is already running.
+  - [ sh, -c, "set -eu; mkdir -p /run/sshd; sshd -t; systemctl daemon-reload; systemctl restart ssh.socket; systemctl try-restart ssh.service" ]
