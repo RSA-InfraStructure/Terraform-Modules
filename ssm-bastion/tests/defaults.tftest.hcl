@@ -103,6 +103,20 @@ run "ssh_hardening_when_keys_given" {
     error_message = "Rendered cloud-config is missing a hardening directive."
   }
 
+  # v1.2.1: the first boot script must create /run/sshd before the config check and restart the socket.
+  assert {
+    condition = (
+      strcontains(aws_instance.this.user_data, "mkdir -p /run/sshd") &&
+      length(split("mkdir -p /run/sshd", aws_instance.this.user_data)[0]) < length(split("sshd -t", aws_instance.this.user_data)[0]) &&
+      length(split("sshd -t", aws_instance.this.user_data)[0]) < length(split("systemctl daemon-reload", aws_instance.this.user_data)[0]) &&
+      length(split("systemctl daemon-reload", aws_instance.this.user_data)[0]) < length(split("systemctl restart ssh.socket", aws_instance.this.user_data)[0]) &&
+      strcontains(aws_instance.this.user_data, "systemctl try-restart ssh.service") &&
+      strcontains(aws_instance.this.user_data, "set -eu") &&
+      !strcontains(aws_instance.this.user_data, "|| true")
+    )
+    error_message = "runcmd must: create /run/sshd, run sshd -t, daemon-reload, restart ssh.socket, try-restart ssh.service, and not hide errors."
+  }
+
   assert {
     condition     = length(aws_vpc_security_group_egress_rule.extra) == 2 && aws_instance.this.metadata_options[0].http_put_response_hop_limit == 1
     error_message = "Extra egress rules and hop limit must be applied."
